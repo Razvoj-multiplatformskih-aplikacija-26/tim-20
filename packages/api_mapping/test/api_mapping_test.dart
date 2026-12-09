@@ -47,6 +47,37 @@ void main() {
     expect(ana.toDto().toDomain(), ana);
   });
 
+  test('the roster and receipt use the existing status mapping without visitor identity', () {
+    final event = Event(
+      id: const EventId('e-1'),
+      name: 'Žurka',
+      venue: 'Dom omladine',
+      startsAt: at,
+      priceRsd: 800,
+      capacity: 50,
+      organizerId: organizer.id,
+    );
+    final entry = AdmissionTicket(
+      id: const TicketId('t-01'),
+      code: 'T20-t-01',
+      status: Paid(paidAt: at),
+    );
+    final dto = AdmissionRoster(event: event, tickets: [entry]).toDto();
+    expect(dto.tickets.single.toJson().keys, unorderedEquals(['id', 'code', 'status']));
+    final roster = AdmissionRosterDto.fromJson(dto.toJson()).toDomain();
+    expect(roster.event, event);
+    expect(roster.tickets.single.id, entry.id);
+    expect(roster.tickets.single.code, entry.code);
+    expect(roster.tickets.single.status, entry.status);
+
+    final scan = AdmissionScan(eventId: event.id, ticketId: entry.id, scanId: 'scan-01', scannedAt: at);
+    final restored = AdmissionScanDto.fromJson(scan.toDto().toJson()).toDomain(entry.id);
+    expect(restored.eventId, scan.eventId);
+    expect(restored.ticketId, scan.ticketId);
+    expect(restored.scanId, scan.scanId);
+    expect(restored.scannedAt, scan.scannedAt);
+  });
+
   test('every domain error reaches the client as the same error, with the data of the rule', () {
     final errors = <DomainError>[
       const InvalidTicketQuantity(5, min: 1, max: 4),

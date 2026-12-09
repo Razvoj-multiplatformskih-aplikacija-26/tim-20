@@ -9,6 +9,8 @@ abstract final class ApiPaths {
 
   static String seats(String eventId) => '${event(eventId)}/seats';
 
+  static String admissionRoster(String eventId) => '${event(eventId)}/admission-roster';
+
   static String eventTickets(String eventId) => '${event(eventId)}/tickets';
 
   static String reservations(String eventId) => '${event(eventId)}/reservations';
@@ -24,6 +26,11 @@ abstract final class ApiPaths {
   static String admission(String id) => '${ticket(id)}/admission';
 
   static String cancellation(String id) => '${ticket(id)}/cancellation';
+}
+
+abstract final class ApiHeaders {
+  static const idempotencyKey = 'Idempotency-Key';
+  static const idempotentReplayed = 'Idempotent-Replayed';
 }
 
 abstract final class ApiCookies {

@@ -6,6 +6,8 @@ abstract final class ErrorCodes {
   static const cancellationTooLate = 'cancellation-too-late';
   static const reservationExpired = 'reservation-expired';
   static const ticketAlreadyUsed = 'ticket-already-used';
+  static const idempotencyKeyInUse = 'idempotency-key-in-use';
+  static const idempotencyKeyReused = 'idempotency-key-reused';
   static const invalidTransition = 'invalid-transition';
   static const notAllowed = 'not-allowed';
   static const notFound = 'not-found';

@@ -40,6 +40,18 @@ void main() {
     expect(() => TicketDto.fromJson({...ticketJson}..remove('code')), throwsFormatException);
   });
 
+  test('an admission scan uses the event, scan id and UTC device observation time', () {
+    final json = {
+      'eventId': 'e-1',
+      'scanId': 'c89cdc11-19f5-4af7-842d-fcf4ca3290ff',
+      'scannedAt': '2026-11-21T18:00:00.000Z',
+    };
+    expect(AdmissionScanDto.fromJson(json).toJson(), json);
+    expect(() => AdmissionScanDto.fromJson({...json, 'scannedAt': '2026-11-21T18:00:00'}), throwsFormatException);
+    expect(ApiPaths.admissionRoster('e-1'), '/api/v1/events/e-1/admission-roster');
+    expect(ApiPaths.admission('t-01'), '/api/v1/tickets/t-01/admission');
+  });
+
   test('a problem names its type and code and leaves out the data it does not have', () {
     const problem = ProblemDto(status: 409, code: ErrorCodes.notEnoughSeats, title: 'Not enough seats', value: 0);
     expect(problem.toJson(), {

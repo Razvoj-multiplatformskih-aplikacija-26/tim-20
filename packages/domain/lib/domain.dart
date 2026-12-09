@@ -4,6 +4,7 @@
 library;
 
 export 'src/access_policy.dart';
+export 'src/admission.dart';
 export 'src/availability.dart';
 export 'src/errors.dart';
 export 'src/event.dart';

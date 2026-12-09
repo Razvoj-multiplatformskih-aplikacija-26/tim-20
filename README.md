@@ -166,3 +166,40 @@ Zavisnosti idu samo naniže: `apps → blocs → use_cases → domain`, `apps �
 **KT1 — dva klijenta nad istim domenom.** Mobilna aplikacija za posetioca i backoffice za organizatora rade nad istim paketima, sa lažnim podacima u memoriji. Karta prolazi kroz stanja rezervisana → plaćena → iskorišćena, uz otkazanu i isteklu; pravila (najviše 4 karte, otkazivanje do 24 h pre početka, kapacitet, jedan ulaz po karti) su u `packages/domain` i vraćaju tipizovane greške koje aplikacije prevode u poruke.
 
 **KT2 — server i korisnici.** Server na Relic-u nad PostgreSQL-om (Docker Compose, šema iz migracija, početni podaci) je izvor istine za oba klijenta. Pre svakog upisa izvršava iste use case-ove i ista pravila iz `packages/domain`, a pravila koja zavise od drugih korisnika (kapacitet, 4 karte po posetiocu, jedan ulaz po karti) čuva baza zaključavanjem. Prijava sa ulogama (posetilac na telefonu, organizator i redar u backoffice-u) traje koliko server odredi i ostaje posle ponovnog pokretanja. Prava su na jednom mestu (`AccessPolicy`) i proverava ih i server. Rad bez mreže i skeniranje QR koda dolaze u KT3.
+
+## KT3 — osnova za paralelan rad
+
+Za offline rad biramo **mobilnu aplikaciju redara**. Na fizičkom ulazu redar nosi telefon i kameru, a veza može da izostane do kraja smene. Više redara može raditi na istom događaju. Pre smene redar preuzima spisak jednog događaja. Tokom prekida vidi pregled i detalj tog spiska, proverava kod i beleži ulaz, uz vidljivo vreme osvežavanja i stanje slanja. Posetilac može da pokaže poslednji preuzet QR. Desktop ostaje radno mesto organizatora za upravljanje prodajom i nije uz svaki ulaz.
+
+### Zajednički ugovor
+
+| Poziv | Dogovor između mobilnog klijenta i servera |
+| --- | --- |
+| `GET /api/v1/events` | Postojeća lista za izbor događaja. Redarski izbor uključuje i događaje koji su već počeli. Lokalno se čuva roster jednog izabranog događaja. |
+| `GET /api/v1/events/:id/admission-roster` | `200 AdmissionRosterDto` sadrži događaj i karte u stanju `Paid` ili `Used` za taj događaj. Stavka sadrži samo `id`, `code` i `status`. Sesija redara i dozvola za događaj se proveravaju na serveru. Odsustvo karte u uspešno osveženom spisku znači da više nije dostupna za ulaz. |
+| `POST /api/v1/tickets/:id/admission` | Novi tok šalje `AdmissionScanDto` (polja `eventId`, `scanId` i `scannedAt` u UTC ISO 8601) i `Idempotency-Key`. `200` vraća `AdmissionTicketDto` sa stanjem `Used`. Ponovljen sačuvani odgovor nosi `Idempotent-Replayed: true`. Klijent potom osvežava serverski spisak. Postojeći KT2 poziv bez tela i ključa zadržava svoj `TicketDto` odgovor. |
+| `POST /api/v1/sessions` i `GET /api/v1/sessions/current` | Isti `SessionDto` već ima `user` i serverov `expiresAt`. `SessionDetailsRepository` izlaže oba podatka i proveru prisustva lokalnog tokena. Token ostaje u sigurnom skladištu. Offline obnova koristi već proverenu sesiju istog naloga sa prisutnim tokenom i važećim rokom. |
+
+Red čuva prvi `scanId` i `Idempotency-Key` uz neizmenjen sadržaj. `scanId` označava fizički sken, a ključ ponovni pokušaj HTTP zahteva. Prvi dozvoljeni uslovni upis odlučuje stanje. Ponovljena radnja istog autora za istu kartu i sken vraća postojeći ishod. Nezavisan sken dobija `409 ticket-already-used`. `scannedAt` je vreme opažanja na uređaju za zapis o radnji. `Used.scannedAt` i redosled konačnih upisa određuje server.
+
+`AdmissionGateway` je port u `packages/use_cases`. Lokalni red prosleđuje originalni `owner` kao zaštitu pri slanju. Adapter mora vezati poziv za kredencijal tog naloga, bez preuzimanja tokena drugog naloga posle promene prijave. Server identitet uzima iz kredencijala. Vlasnik reda se ne šalje u telu zahteva.
+
+| Ishod | Šta mobilni tok radi |
+| --- | --- |
+| Prihvaćeno ili ponovljen odgovor | Završi stavku reda, upiši potvrđeno stanje i osveži ga nakon ponovljenog odgovora. |
+| Timeout, server nedostupan, `5xx`, `429` ili `409 idempotency-key-in-use` | Sačuvaj stavku i ponovi slanje sa istim ključem. Planirano čekanje je 5, 10, 20, 40 i najviše 60 s između pokušaja, uz `Retry-After` kada postoji. Probaj po povratku aplikacije ili veze. Posle 24 h označi za ručnu proveru. Serverski zapis ključa zadrži najmanje 7 dana. |
+| `401` ili istek prijave | Pauziraj red, očisti podatke te prijave i traži ponovno prijavljivanje. Sačuvaj red i nastavi samo pod istim nalogom. |
+| Trajno odbijanje, uključujući `409 ticket-already-used` ili `422 idempotency-key-reused` | Prekini automatsko slanje te stavke. Sačuvaj razlog, obnovi prikaz iz potvrđene kopije i osveži je kada je server dostupan. |
+
+### Rad nad lažnim adapterima
+
+Iz korena pokreni `flutter pub get`. Zatim pokreni probni tok iz mobilnog paketa.
+
+```sh
+cd apps/mobile
+flutter test test/kt3_foundation_test.dart
+```
+
+Test prolazi preuzimanje plaćene karte `ULZ-a-1` za događaj `e-1`, prekid veze, prihvaćeni upis sa izgubljenim odgovorom, ponavljanje sa istim ključem, sukob dva redara i istek sesije. Fixture u `apps/mobile/test/kt3/fixture.dart` daje `Kt3Fixture.dependencies` sa portovima `AdmissionGateway`, `SessionDetailsRepository` i `TicketScanner`. Koristi odvojene testne naloge `redar`, `redar2`, `ana` i `marko`. U fixture-u je dovoljna bilo koja neprazna probna lozinka.
+
+Filip preuzima stvarne HTTP i serverske adaptere i nativni kod u `plugins/ticket_scanner`. Dimitrije preuzima lokalno skladište, red i prikaz u mobilnoj aplikaciji, koristeći testni fixture. Za lokalnu šemu pokreće `dart run build_runner build` iz `apps/mobile` nakon uvođenja Drift tabela. Sklapanje pravih adaptera i aktiviranje rute redara dolaze pri spajanju oba dela. Zatečeni mrežni KT2 tok se i dalje pokreće uobičajenom komandom.

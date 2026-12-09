@@ -3,6 +3,7 @@
 /// It does not know the domain: a change of a rule does not change the shape on the wire.
 library;
 
+export 'src/admission_dto.dart';
 export 'src/error_codes.dart';
 export 'src/event_dto.dart';
 export 'src/json.dart';

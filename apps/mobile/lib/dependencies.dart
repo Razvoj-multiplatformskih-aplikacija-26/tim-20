@@ -6,6 +6,12 @@ import 'package:use_cases/use_cases.dart';
 import 'data/fake_ticketing.dart';
 import 'data/seed.dart';
 
+typedef MobileAdmissionDependencies = ({
+  AdmissionGateway gateway,
+  SessionDetailsRepository sessions,
+  TicketScanner scanner,
+});
+
 /// Every use case is built here once; screens and blocs only receive them.
 final class AppDependencies {
   AppDependencies({
@@ -14,6 +20,7 @@ final class AppDependencies {
     required TicketRepository tickets,
     required SessionRepository sessions,
     this.fake,
+    this.admission,
   }) : getUpcomingEvents = GetUpcomingEvents(events: events, clock: clock),
        getMyTickets = GetMyTickets(events: events, tickets: tickets, clock: clock),
        getPurchaseContext = GetPurchaseContext(events: events, tickets: tickets, clock: clock),
@@ -67,6 +74,8 @@ final class AppDependencies {
   final RestoreSession restoreSession;
   final LogOut logOut;
   final Stream<void> sessionExpirations;
+
+  final MobileAdmissionDependencies? admission;
 
   /// Only the debug menu uses it, to simulate an outage or an empty answer.
   final FakeTicketing? fake;
