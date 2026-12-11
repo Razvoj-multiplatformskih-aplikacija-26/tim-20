@@ -3,12 +3,15 @@ import 'package:domain/domain.dart' as domain show remainingSeats;
 import 'package:postgres/postgres.dart' show Pool;
 import 'package:use_cases/use_cases.dart';
 
+import 'admission_store.dart';
 import 'ticket_ids.dart';
 import 'ticketing_store.dart';
 
 /// The same ports as the fakes in the apps, over PostgreSQL. The rules are decided by the domain.
 final class PostgresTicketing implements EventRepository, TicketRepository {
-  PostgresTicketing(this._database) : _store = TicketingStore(_database);
+  PostgresTicketing(this._database) : _store = TicketingStore(_database), admissions = AdmissionStore(_database);
+
+  final AdmissionStore admissions;
 
   final Pool<void> _database;
   final TicketingStore _store;

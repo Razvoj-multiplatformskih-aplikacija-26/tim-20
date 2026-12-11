@@ -16,6 +16,7 @@ Handler buildHandler(TicketingHandlers handlers, SessionHandlers sessions, {requ
     ..post(ApiPaths.sessions, sessions.logIn)
     ..get(ApiPaths.currentSession, signedIn(sessions.current))
     ..delete(ApiPaths.currentSession, signedIn(sessions.logOut))
+    ..get(ApiPaths.admissionRoster(':id'), signedIn(handlers.admissionRoster))
     ..get(ApiPaths.eventTickets(':id'), signedIn(handlers.eventTickets))
     ..post(ApiPaths.reservations(':id'), signedIn(handlers.reserve))
     ..get(ApiPaths.ticketsOfUser(':userId'), signedIn(handlers.ticketsOfUser))

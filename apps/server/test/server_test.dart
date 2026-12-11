@@ -62,6 +62,18 @@ Future<http.Response> act(String token, String path, {Object? body}) => http.pos
   body: body == null ? null : jsonEncode(body),
 );
 
+Future<http.Response> scanTicket(
+  String token,
+  String ticket,
+  String key, {
+  String scan = 'scan-1',
+  String event = 'e-1',
+}) => http.post(
+  base.replace(path: ApiPaths.admission(ticket)),
+  headers: {...as(token), ApiHeaders.idempotencyKey: key},
+  body: jsonEncode(AdmissionScanDto(eventId: event, scanId: scan, scannedAt: DateTime.utc(2026, 1, 1)).toJson()),
+);
+
 Map<String, Object?> problemOf(http.Response response) => jsonDecode(response.body) as Map<String, Object?>;
 
 Future<int> activeTickets(String eventId) async {
@@ -89,7 +101,12 @@ void main() {
     await admin.execute('DROP DATABASE IF EXISTS tim20_test WITH (FORCE)');
     await admin.execute('CREATE DATABASE tim20_test');
     await admin.close();
-    database = Pool<void>.withUrl(Uri.parse(config.databaseUrl).replace(path: '/tim20_test').toString());
+    final url = Uri.parse(config.databaseUrl);
+    database = Pool<void>.withUrl(
+      url
+          .replace(path: '/tim20_test', queryParameters: {...url.queryParameters, 'max_connection_count': '4'})
+          .toString(),
+    );
     await migrateWithDbmate(Uri.parse(config.databaseUrl));
     await seedDemoData(database, now: DateTime.now(), demoPassword: config.demoPassword);
     const clock = SystemClock();
@@ -159,7 +176,7 @@ void main() {
     final rows = await database.execute('SELECT role, count(*) FROM users WHERE login IS NOT NULL GROUP BY role');
     final accounts = {for (final row in rows) row[0]! as String: row[1]! as int};
 
-    expect(accounts, {'visitor': 2, 'organizer': 1, 'usher': 1});
+    expect(accounts, {'visitor': 2, 'organizer': 1, 'usher': 2});
   });
 
   test('an unknown route is 404 and a wrong method is 405', () async {
@@ -229,7 +246,7 @@ void main() {
   test('passwords are stored only as Argon2id hashes', () async {
     final rows = await database.execute('SELECT password_hash FROM users WHERE login IS NOT NULL');
 
-    expect(rows, hasLength(4));
+    expect(rows, hasLength(5));
     for (final row in rows) {
       expect(row[0], startsWith(r'$argon2id$'));
     }
@@ -285,6 +302,92 @@ void main() {
 
     expect(answers.map((answer) => answer.statusCode), unorderedEquals([200, 409]));
     expect(codeOf(answers.firstWhere((answer) => answer.statusCode == 409)), ErrorCodes.ticketAlreadyUsed);
+  });
+
+  test('only an usher can download the compact paid and used roster for an event', () async {
+    final path = ApiPaths.admissionRoster('e-1');
+    expect((await get(path)).statusCode, 401);
+    for (final account in ['ana', 'organizator']) {
+      expect((await get(path, token: await logIn(account))).statusCode, 403);
+    }
+    final usher = await logIn('redar2');
+    expect((await get(ApiPaths.admissionRoster('missing'), token: usher)).statusCode, 404);
+    final response = await get(path, token: usher);
+    expect(response.statusCode, 200);
+    final body = problemOf(response);
+    final roster = AdmissionRosterDto.fromJson(body);
+    expect(roster.event.id, 'e-1');
+    expect(roster.tickets.map((t) => t.id), containsAll(['t-02', 't-03']));
+    for (final entry in jsonObjects(body, 'tickets')) {
+      expect(entry.keys, unorderedEquals(['id', 'code', 'status']));
+      expect(AdmissionTicketDto.fromJson(entry).status.kind, isIn(['paid', 'used']));
+    }
+  });
+
+  test('replay, same intent with a new key, and a competing usher produce one admission', () async {
+    final first = await logIn('redar');
+    final second = await logIn('redar2');
+    final winner = await scanTicket(first, 't-22', 'lost-reply');
+    expect(winner.statusCode, 200);
+    final accepted = AdmissionTicketDto.fromJson(problemOf(winner));
+    expect(accepted.status.at, isNot(DateTime.utc(2026, 1, 1)));
+    expect(accepted.status.by, 'u-usher');
+
+    final replay = await scanTicket(first, 't-22', 'lost-reply');
+    expect(replay.headers['idempotent-replayed'], 'true');
+    expect(replay.body, winner.body);
+    final sameIntent = await scanTicket(first, 't-22', 'new-key');
+    expect(sameIntent.body, winner.body);
+    for (final reused in [
+      await scanTicket(first, 't-22', 'lost-reply', scan: 'different-scan'),
+      await scanTicket(first, 't-23', 'lost-reply'),
+    ]) {
+      expect(reused.statusCode, 422);
+      expect(codeOf(reused), ErrorCodes.idempotencyKeyReused);
+    }
+    final loser = await scanTicket(second, 't-22', 'lost-reply');
+    expect(loser.statusCode, 409);
+    expect(codeOf(loser), ErrorCodes.ticketAlreadyUsed);
+    final rejectedAgain = await scanTicket(second, 't-22', 'lost-reply');
+    expect(rejectedAgain.headers['idempotent-replayed'], 'true');
+    expect(rejectedAgain.body, loser.body);
+    final rows = await database.execute("SELECT actor_id, observed_at FROM admission_scans WHERE ticket_id = 't-22'");
+    expect(rows.single.first, 'u-usher');
+    expect((rows.single.last! as DateTime).toUtc(), DateTime.utc(2026, 1, 1));
+  });
+
+  test('two concurrent independent scans converge on the winning usher and server time', () async {
+    final ushers = await Future.wait([logIn('redar'), logIn('redar2')]);
+    final responses = await Future.wait([
+      scanTicket(ushers.first, 't-23', 'door-a'),
+      scanTicket(ushers.last, 't-23', 'door-b', scan: 'scan-b'),
+    ]);
+    expect(responses.map((r) => r.statusCode), unorderedEquals([200, 409]));
+    expect(codeOf(responses.singleWhere((r) => r.statusCode == 409)), ErrorCodes.ticketAlreadyUsed);
+    final winner = problemOf(responses.singleWhere((r) => r.statusCode == 200));
+    for (final token in ushers) {
+      final body = problemOf(await get(ApiPaths.admissionRoster('e-1'), token: token));
+      expect(jsonObjects(body, 'tickets').singleWhere((t) => t['id'] == 't-23'), winner);
+    }
+  });
+
+  test('a busy key can retry and an incomplete or unauthorized scan cannot admit', () async {
+    final usher = await logIn('redar');
+    await database.runTx((tx) async {
+      await tx.execute(
+        Sql.named('SELECT pg_advisory_xact_lock(hashtextextended(@scope, 0))'),
+        parameters: {
+          'scope': jsonEncode(['u-usher', 'busy']),
+        },
+      );
+      final busy = await scanTicket(usher, 't-29', 'busy');
+      expect(busy.statusCode, 409);
+      expect(codeOf(busy), ErrorCodes.idempotencyKeyInUse);
+    });
+    expect((await scanTicket(await logIn('ana'), 't-29', 'no')).statusCode, 403);
+    expect((await scanTicket(usher, 't-29', 'wrong-event', event: 'e-5')).statusCode, 404);
+    expect((await act(usher, ApiPaths.admission('t-29'), body: {'eventId': 'e-1'})).statusCode, 400);
+    expect((await scanTicket(usher, 't-29', 'busy')).statusCode, 200);
   });
 
   test('a visitor may not confirm a payment or admit a ticket, even their own', () async {
