@@ -15,6 +15,7 @@ dependencies:
   domain:
     path: ../domain
   http: 1.6.0
+  http_parser: ^4.1.2
   use_cases:
     path: ../use_cases
 

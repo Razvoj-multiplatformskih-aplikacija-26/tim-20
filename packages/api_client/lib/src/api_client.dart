@@ -61,25 +61,36 @@ final class ApiClient {
   Future<ApiAnswer> delete(String path) => _send('DELETE', path);
 
   Future<ApiAnswer> _send(String method, String path, {Map<String, String>? query, Map<String, Object?>? body}) async {
+    final token = keepsSessionInCookie ? null : await tokens.read();
+    final response = await requestWithToken(method, path, token: token, body: body, query: query);
+    return _answerOf(response);
+  }
+
+  /// Uses this exact credential, even if another account signs in before sending finishes.
+  Future<http.Response> requestWithToken(
+    String method,
+    String path, {
+    required String? token,
+    Map<String, String>? query,
+    Map<String, Object?>? body,
+    String? idempotencyKey,
+  }) async {
     final request = http.Request(method, baseUri.replace(path: path, queryParameters: query))
       ..headers['Accept'] = 'application/json';
-    if (!keepsSessionInCookie) {
-      if (await tokens.read() case final token?) request.headers['Authorization'] = 'Bearer $token';
-    }
+    if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    if (idempotencyKey != null) request.headers[ApiHeaders.idempotencyKey] = idempotencyKey;
     if (body != null) {
       request
         ..headers['Content-Type'] = 'application/json'
         ..body = jsonEncode(body);
     }
-    final http.Response response;
     try {
-      response = await _http.send(request).then(http.Response.fromStream).timeout(timeout);
+      return await _http.send(request).then(http.Response.fromStream).timeout(timeout);
     } on http.ClientException catch (cause) {
       throw RepositoryException('Server unreachable', failure: RepositoryFailure.unreachable, cause: cause);
     } on TimeoutException catch (cause) {
       throw RepositoryException('Server did not answer', failure: RepositoryFailure.unreachable, cause: cause);
     }
-    return _answerOf(response);
   }
 
   ApiAnswer _answerOf(http.Response response) {
