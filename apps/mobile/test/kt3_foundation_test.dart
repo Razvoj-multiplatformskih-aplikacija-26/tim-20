@@ -6,6 +6,7 @@ import 'package:use_cases/use_cases.dart';
 import 'kt3/fixture.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Kt3Fixture fixture;
 
   setUp(() {
