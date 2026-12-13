@@ -229,6 +229,13 @@ cd apps/mobile
 flutter run -t ../../plugins/ticket_scanner/example/scan_ticket.dart
 ```
 
+Za ponovljiv demo na emulatoru u paketu je slika sa stvarnim QR sadržajem Anine demo karte. Iz korena repozitorijuma pokreni ugašeni AVD sa tom slikom kao zadnjom kamerom. Na ovom Macu je napravljen `tim20_kt3` (Pixel 6, Android 15). Na drugoj mašini ime uređaja daje `emulator -list-avds`.
+
+```sh
+"${ANDROID_HOME:-$HOME/Library/Android/sdk}/emulator/emulator" -avd tim20_kt3 \
+  -no-snapshot -camera-back "imagefile:$PWD/plugins/ticket_scanner/example/t20-t-02.jpg"
+```
+
 Otvori „Skeniraj kartu“ i usmeri kameru na QR sa sadržajem `T20-t-02`. Ekran ispisuje očitani kod i radi i kada je server ugašen. Odbij dozvolu za kameru pri prvom pokušaju da vidiš uputstvo za podešavanja. Dugme „Odustani“ vraća korisnika na prethodni ekran. Na platformi bez implementacije dobija poruku „Kamera za skeniranje nije dostupna na ovom uređaju.“ Za proveru te poruke u Chrome-u pokreni isti probni ekran iz veb hosta:
 
 ```sh
