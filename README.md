@@ -110,7 +110,7 @@ Lozinka za sve naloge je vrednost `DEMO_PASSWORD` iz `.env` (u `.env.example`: `
 | --- | --- | --- |
 | `ana`, `marko` | posetilac | mobilna |
 | `organizator` | organizator | backoffice |
-| `redar` | redar | backoffice |
+| `redar`, `redar2` | redar | backoffice i KT3 API za ulaz |
 
 Backoffice odbija posetioca („Backoffice je za organizatore i redare.“), a mobilna aplikacija osoblje („Aplikacija je za posetioce. Osoblje koristi backoffice.“). Bez prijave se na telefonu vide događaji i slobodna mesta; kupovina i „Moje karte“ traže prijavu.
 
@@ -167,7 +167,7 @@ Zavisnosti idu samo naniže: `apps → blocs → use_cases → domain`, `apps �
 
 **KT2 — server i korisnici.** Server na Relic-u nad PostgreSQL-om (Docker Compose, šema iz migracija, početni podaci) je izvor istine za oba klijenta. Pre svakog upisa izvršava iste use case-ove i ista pravila iz `packages/domain`, a pravila koja zavise od drugih korisnika (kapacitet, 4 karte po posetiocu, jedan ulaz po karti) čuva baza zaključavanjem. Prijava sa ulogama (posetilac na telefonu, organizator i redar u backoffice-u) traje koliko server odredi i ostaje posle ponovnog pokretanja. Prava su na jednom mestu (`AccessPolicy`) i proverava ih i server. Rad bez mreže i skeniranje QR koda dolaze u KT3.
 
-## KT3 — osnova za paralelan rad
+## KT3 — rad bez mreže na ulazu
 
 Za offline rad biramo **mobilnu aplikaciju redara**. Na fizičkom ulazu redar nosi telefon i kameru, a veza može da izostane do kraja smene. Više redara može raditi na istom događaju. Pre smene redar preuzima spisak jednog događaja. Tokom prekida vidi pregled i detalj tog spiska, proverava kod i beleži ulaz, uz vidljivo vreme osvežavanja i stanje slanja. Posetilac može da pokaže poslednji preuzet QR. Desktop ostaje radno mesto organizatora za upravljanje prodajom i nije uz svaki ulaz.
 
@@ -187,7 +187,7 @@ Red čuva prvi `scanId` i `Idempotency-Key` uz neizmenjen sadržaj. `scanId` ozn
 | Ishod | Šta mobilni tok radi |
 | --- | --- |
 | Prihvaćeno ili ponovljen odgovor | Završi stavku reda, upiši potvrđeno stanje i osveži ga nakon ponovljenog odgovora. |
-| Timeout, server nedostupan, `5xx`, `429` ili `409 idempotency-key-in-use` | Sačuvaj stavku i ponovi slanje sa istim ključem. Planirano čekanje je 5, 10, 20, 40 i najviše 60 s između pokušaja, uz `Retry-After` kada postoji. Probaj po povratku aplikacije ili veze. Posle 24 h označi za ručnu proveru. Serverski zapis ključa zadrži najmanje 7 dana. |
+| Timeout, server nedostupan, `5xx`, `429` ili `409 idempotency-key-in-use` | Sačuvaj stavku i ponovi slanje sa istim ključem. Mobilni red predviđa čekanje od 5, 10, 20, 40 i najviše 60 s između pokušaja, uz `Retry-After` kada postoji. Probaj po povratku aplikacije ili veze. Posle 24 h označi za ručnu proveru. Serverski zapis ključa zadrži najmanje 7 dana. |
 | `401` ili istek prijave | Pauziraj red, očisti podatke te prijave i traži ponovno prijavljivanje. Sačuvaj red i nastavi samo pod istim nalogom. |
 | Trajno odbijanje, uključujući `409 ticket-already-used` ili `422 idempotency-key-reused` | Prekini automatsko slanje te stavke. Sačuvaj razlog, obnovi prikaz iz potvrđene kopije i osveži je kada je server dostupan. |
 
@@ -202,4 +202,47 @@ flutter test test/kt3_foundation_test.dart
 
 Test prolazi preuzimanje plaćene karte `ULZ-a-1` za događaj `e-1`, prekid veze, prihvaćeni upis sa izgubljenim odgovorom, ponavljanje sa istim ključem, sukob dva redara i istek sesije. Fixture u `apps/mobile/test/kt3/fixture.dart` daje `Kt3Fixture.dependencies` sa portovima `AdmissionGateway`, `SessionDetailsRepository` i `TicketScanner`. Koristi odvojene testne naloge `redar`, `redar2`, `ana` i `marko`. U fixture-u je dovoljna bilo koja neprazna probna lozinka.
 
-Filip preuzima stvarne HTTP i serverske adaptere i nativni kod u `plugins/ticket_scanner`. Dimitrije preuzima lokalno skladište, red i prikaz u mobilnoj aplikaciji, koristeći testni fixture. Za lokalnu šemu pokreće `dart run build_runner build` iz `apps/mobile` nakon uvođenja Drift tabela. Sklapanje pravih adaptera i aktiviranje rute redara dolaze pri spajanju oba dela. Zatečeni mrežni KT2 tok se i dalje pokreće uobičajenom komandom.
+### Provera serverskog ulaza
+
+Iz čistog klona pokreni bazu i server po uputstvu iz odeljka „Baza i server“, pa iz korena repozitorijuma:
+
+```sh
+flutter pub get --enforce-lockfile
+(cd apps/server && dart test)
+(cd packages/api_client && dart test -p vm,chrome)
+```
+
+Serverski test iznova priprema posebnu bazu `tim20_test` na lokalnom PostgreSQL-u iz Compose-a. Za svaki prolaz dobija plaćene karte i dva redarska naloga. Testu za Chrome treba Chrome na sistemu ili putanja do izvršnog fajla u `CHROME_EXECUTABLE`.
+
+- Na događaju `e-1` redari `redar` i `redar2` mogu da preuzmu isti spisak. Posetilac i organizator dobijaju `403` na redarskoj ruti. U svežim demo podacima Anina plaćena karta je `t-02`, sa QR sadržajem `T20-t-02`.
+- Za demonstraciju izgubljenog odgovora pokreni `dart test test/server_test.dart -n 'replay, same intent'` iz `apps/server`. Test ponovi već potvrđen zahtev istim ključem i proverava sačuvano telo, zaglavlje i jedini zapis u `admission_scans`. Proverava i drugu nameru, promenu tela ili putanje uz isti ključ, kao i reprodukciju odbijanja.
+- Za dve istovremene odluke pokreni `dart test test/server_test.dart -n 'two concurrent independent scans'`. Prvi dozvoljeni ulaz dobija `200`, drugi `409 ticket-already-used`. Oba redara zatim preuzimaju spisak i vide istog autora i vreme ulaza. Ako su oba redara već fizički propustila posetioce bez mreže, drugi redar prijavljuje dupli pokušaj organizatoru.
+- PostgreSQL zaključava ključ za tog redara i red karte. Upisuje `Used`, identitet fizičkog skena i odgovor na zahtev u jednoj transakciji. Prekid pre potvrde poništava sve upise. Posle potvrde ponovljeni zahtev može da pročita sačuvan odgovor čak i posle restarta servera. Odgovori stariji od sedam dana brišu se pri narednom prijemu. Identitet prihvaćenog skena ostaje uz kartu.
+- `HttpAdmissionGateway(api)` i `HttpSessionRepository(api)` dele jedan `ApiClient` sa sigurnim skladištem tokena. Za svako čitanje i slanje uzima jedan token, proverava njegov nalog na serveru i taj token koristi do kraja zahteva. Red koji pripada drugom korisniku ostaje kod svog vlasnika. Adapter vraća `AdmissionRetryLater` za HTTP 408, 429, 5xx i zauzet ključ, a nedostupnost i istek prijave prijavljuje kroz `RepositoryException`.
+
+### Provera QR skenera
+
+Skeniranje može da se isproba pre spajanja redarskog ekrana. Iz korena repozitorijuma pokreni sledeće komande uz priključen Android telefon ili pokrenut emulator sa kamerom:
+
+```sh
+cd apps/mobile
+flutter run -t ../../plugins/ticket_scanner/example/scan_ticket.dart
+```
+
+Otvori „Skeniraj kartu“ i usmeri kameru na QR sa sadržajem `T20-t-02`. Ekran ispisuje očitani kod i radi i kada je server ugašen. Odbij dozvolu za kameru pri prvom pokušaju da vidiš uputstvo za podešavanja. Dugme „Odustani“ vraća korisnika na prethodni ekran. Na platformi bez implementacije dobija poruku „Kamera za skeniranje nije dostupna na ovom uređaju.“ Za proveru te poruke u Chrome-u pokreni isti probni ekran iz veb hosta:
+
+```sh
+cd apps/backoffice
+flutter run -d chrome -t ../../plugins/ticket_scanner/example/scan_ticket.dart
+```
+
+`TicketScanner` je port iz `packages/use_cases`. Adapter `PlatformTicketScanner` poziva Pigeon ugovor iz `plugins/ticket_scanner/pigeons/scanner.dart`. Kotlin otvara kameru kroz CameraX, čita osvetljenost kadra i dekodira QR pomoću ZXing Core. Odlučivanje o ulazu ostaje u toku za rad sa kartama. Za izmenu ugovora i proveru mapiranja iz korena pokreni:
+
+```sh
+cd plugins/ticket_scanner
+dart run pigeon --input pigeons/scanner.dart
+dart format lib/src/scanner.g.dart
+flutter test
+```
+
+Mobilni pregled i detalj iz Drift-a, red čekanja i redarsku rutu razvija Dimitrije na mobilnoj grani. Pri spajanju u `AppDependencies.server` redarskom toku proslediti `HttpAdmissionGateway(api)`, istu instancu `HttpSessionRepository(api)` kao za prijavu i `const PlatformTicketScanner()`.
