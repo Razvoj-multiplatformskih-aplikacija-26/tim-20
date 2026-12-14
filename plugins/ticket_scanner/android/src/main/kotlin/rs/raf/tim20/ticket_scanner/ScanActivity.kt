@@ -16,6 +16,9 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updateLayoutParams
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
@@ -41,6 +44,12 @@ class ScanActivity : ComponentActivity() {
         setContentView(FrameLayout(this).apply {
             addView(preview)
             addView(cancel, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+                cancel.updateLayoutParams<FrameLayout.LayoutParams> {
+                    bottomMargin = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+                }
+                insets
+            }
         })
         when {
             !packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) -> finishWith(UNAVAILABLE)
