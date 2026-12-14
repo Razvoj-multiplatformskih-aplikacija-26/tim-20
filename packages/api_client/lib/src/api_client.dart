@@ -103,7 +103,7 @@ final class ApiClient {
         _expirations.add(null);
         throw const RepositoryException('Session expired', failure: RepositoryFailure.sessionExpired);
       }
-      return switch (problem.toDomainError()) {
+      return switch (readJson(problem.toDomainError)) {
         final error? => ApiRejected(error),
         null => ApiRefused(problem),
       };

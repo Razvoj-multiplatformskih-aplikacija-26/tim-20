@@ -73,7 +73,7 @@ final class HttpAdmissionGateway implements AdmissionGateway {
       }
       if (status == 409 && problem.code == ErrorCodes.idempotencyKeyInUse) return _retry(response);
       if (status == 422 && problem.code == ErrorCodes.idempotencyKeyReused) return const AdmissionKeyReused();
-      if (problem.toDomainError() case final error?) return AdmissionRejected(error);
+      if (readJson(problem.toDomainError) case final error?) return AdmissionRejected(error);
       throw RepositoryException('Refused: ${problem.code}', failure: RepositoryFailure.refused);
     }
     throw RepositoryException('Unexpected admission response $status', failure: RepositoryFailure.serverError);

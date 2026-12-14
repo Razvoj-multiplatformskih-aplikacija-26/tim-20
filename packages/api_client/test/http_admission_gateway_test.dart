@@ -98,4 +98,23 @@ void main() {
       throwsA(isA<RepositoryException>().having((e) => e.failure, 'failure', RepositoryFailure.sessionExpired)),
     );
   });
+
+  test('an unknown status in an admission rejection becomes a repository server error', () async {
+    final problem = ProblemDto(
+      status: 409,
+      code: ErrorCodes.invalidTransition,
+      title: 'Invalid transition',
+      from: const TicketStatusDto(kind: 'refunded'),
+      to: entry.status.toDto(),
+    );
+    final adapter = await gateway((request) async {
+      if (request.url.path == ApiPaths.currentSession) return session(owner);
+      return http.Response(jsonEncode(problem.toJson()), problem.status);
+    });
+
+    await expectLater(
+      adapter.submit(scan, owner: owner, idempotencyKey: 'one'),
+      throwsA(isA<RepositoryException>().having((e) => e.failure, 'failure', RepositoryFailure.serverError)),
+    );
+  });
 }

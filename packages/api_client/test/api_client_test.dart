@@ -205,6 +205,29 @@ void main() {
       );
     });
 
+    test('an unknown status in a rejected ticket transition becomes serverError', () async {
+      final used = Used(scannedAt: now, scannedBy: organizer.id);
+      final server = MockClient(
+        (request) async => problem(
+          ProblemDto(
+            status: 409,
+            code: ErrorCodes.invalidTransition,
+            title: 'Invalid transition',
+            from: const TicketStatusDto(kind: 'refunded'),
+            to: used.toDto(),
+          ),
+        ),
+      );
+
+      await expectLater(
+        HttpTicketRepository(apiOver(server)).save(
+          ticket('t-1', status: used),
+          from: Paid(paidAt: now),
+        ),
+        throwsA(isA<RepositoryException>().having((e) => e.failure, 'failure', RepositoryFailure.serverError)),
+      );
+    });
+
     test('a limit from the server reaches the client with its max', () async {
       final server = MockClient(
         (request) async => problem(
