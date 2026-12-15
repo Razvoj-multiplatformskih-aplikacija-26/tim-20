@@ -1,3 +1,4 @@
+export 'src/admission.dart';
 export 'src/admit_ticket.dart';
 export 'src/cancel_ticket.dart';
 export 'src/change_ticket.dart';
@@ -9,6 +10,7 @@ export 'src/get_organizer_events.dart';
 export 'src/get_purchase_context.dart';
 export 'src/get_upcoming_events.dart';
 export 'src/pay_ticket.dart';
+export 'src/ports/admission_feed.dart';
 export 'src/ports/admission_gateway.dart';
 export 'src/ports/event_repository.dart';
 export 'src/ports/payment_gateway.dart';
