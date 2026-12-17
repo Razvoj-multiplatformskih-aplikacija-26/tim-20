@@ -41,6 +41,9 @@ final class AdmissionBloc extends Bloc<AdmissionEvent, AdmissionState> {
   Timer? _poll;
   EventId? _eventId;
 
+  /// The entrance on screen; the usher screens share one bloc and ask for another event only when it changes.
+  EventId? get eventId => _eventId;
+
   Future<void> _onRequested(AdmissionRequested event, Emitter<AdmissionState> emit) async {
     await _feed?.cancel();
     _eventId = event.eventId;
