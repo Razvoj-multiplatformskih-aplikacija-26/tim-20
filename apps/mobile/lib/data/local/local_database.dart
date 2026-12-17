@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:drift_flutter/drift_flutter.dart';
 
 part 'local_database.g.dart';
 
@@ -64,6 +65,9 @@ class Outbox extends Table {
 @DriftDatabase(tables: [SignedInUsers, StoredEvents, Refreshes, StoredRosters, StoredTickets, Outbox])
 class LocalDatabase extends _$LocalDatabase {
   LocalDatabase(super.executor);
+
+  /// The database file in the app's documents folder.
+  LocalDatabase.open() : super(driftDatabase(name: 'ulaz'));
 
   @override
   int get schemaVersion => 1;
