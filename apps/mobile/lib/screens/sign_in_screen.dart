@@ -27,7 +27,9 @@ class SignInScreen extends StatelessWidget {
           SignedOut(:final reason) => reason,
           SessionUnknown() || SignedIn() => null,
         },
-        roleNotAllowedMessage: 'Aplikacija je za posetioce. Osoblje koristi backoffice.',
+        roleNotAllowedMessage: context.read<AppDependencies>().entrance == null
+            ? 'Aplikacija je za posetioce. Osoblje koristi backoffice.'
+            : 'Aplikacija je za posetioce i redare. Organizatori koriste backoffice.',
         onSignedIn: (user) => session.add(SessionStarted(user)),
       ),
     );
