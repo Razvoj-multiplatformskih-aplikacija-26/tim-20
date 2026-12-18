@@ -110,9 +110,9 @@ Lozinka za sve naloge je vrednost `DEMO_PASSWORD` iz `.env` (u `.env.example`: `
 | --- | --- | --- |
 | `ana`, `marko` | posetilac | mobilna |
 | `organizator` | organizator | backoffice |
-| `redar`, `redar2` | redar | backoffice i KT3 API za ulaz |
+| `redar`, `redar2` | redar | mobilna (ulaz) i backoffice |
 
-Backoffice odbija posetioca („Backoffice je za organizatore i redare.“), a mobilna aplikacija osoblje („Aplikacija je za posetioce. Osoblje koristi backoffice.“). Bez prijave se na telefonu vide događaji i slobodna mesta; kupovina i „Moje karte“ traže prijavu.
+Backoffice odbija posetioca („Backoffice je za organizatore i redare.“), a mobilna aplikacija organizatora („Aplikacija je za posetioce i redare. Organizatori koriste backoffice.“). Redar posle prijave na telefonu odmah dobija ekran „Ulaz“. Bez prijave se na telefonu vide događaji i slobodna mesta; kupovina i „Moje karte“ traže prijavu.
 
 ### Provera kao na CI-ju
 
@@ -147,7 +147,7 @@ Testovi servera nad bazom (istovremene kupovine i ulazi, prava, prijava) traže 
 ## Struktura
 
 ```
-apps/mobile          mobilna aplikacija za posetioce (Android, iOS)
+apps/mobile          mobilna aplikacija za posetioce i ulaz za redare (Android, iOS)
 apps/backoffice      backoffice za organizatore i redare (macOS, veb)
 apps/server          server na Relic-u nad PostgreSQL-om, migracije i početni podaci
 packages/domain      model, stanja karte, pravila i izračunavanja; čist Dart
@@ -169,7 +169,7 @@ Zavisnosti idu samo naniže: `apps → blocs → use_cases → domain`, `apps �
 
 ## KT3 — rad bez mreže na ulazu
 
-Za offline rad biramo **mobilnu aplikaciju redara**. Na fizičkom ulazu redar nosi telefon i kameru, a veza može da izostane do kraja smene. Više redara može raditi na istom događaju. Pre smene redar preuzima spisak jednog događaja. Tokom prekida vidi pregled i detalj tog spiska, proverava kod i beleži ulaz, uz vidljivo vreme osvežavanja i stanje slanja. Posetilac može da pokaže poslednji preuzet QR. Desktop ostaje radno mesto organizatora za upravljanje prodajom i nije uz svaki ulaz.
+Za offline rad biramo **mobilnu aplikaciju redara**. Na fizičkom ulazu redar nosi telefon i kameru, a veza može da izostane do kraja smene. Više redara može raditi na istom događaju. Pre smene redar preuzima spisak jednog događaja. Tokom prekida vidi pregled i detalj tog spiska, proverava kod i beleži ulaz, uz vidljivo vreme osvežavanja i stanje slanja. Kupovina i „Moje karte“ i dalje traže mrežu, jer o mestu i novcu odlučuje server. Desktop ostaje radno mesto organizatora za upravljanje prodajom i nije uz svaki ulaz.
 
 ### Zajednički ugovor
 
@@ -187,7 +187,7 @@ Red čuva prvi `scanId` i `Idempotency-Key` uz neizmenjen sadržaj. `scanId` ozn
 | Ishod | Šta mobilni tok radi |
 | --- | --- |
 | Prihvaćeno ili ponovljen odgovor | Završi stavku reda, upiši potvrđeno stanje i osveži ga nakon ponovljenog odgovora. |
-| Timeout, server nedostupan, `5xx`, `429` ili `409 idempotency-key-in-use` | Sačuvaj stavku i ponovi slanje sa istim ključem. Mobilni red predviđa čekanje od 5, 10, 20, 40 i najviše 60 s između pokušaja, uz `Retry-After` kada postoji. Probaj po povratku aplikacije ili veze. Posle 24 h označi za ručnu proveru. Serverski zapis ključa zadrži najmanje 7 dana. |
+| Timeout, server nedostupan, `5xx`, `429` ili `409 idempotency-key-in-use` | Sačuvaj stavku i ponovi slanje sa istim ključem. Mobilni red predviđa čekanje od 5, 10, 20, 40 i najviše 60 s između pokušaja, uz `Retry-After` kada postoji. Probaj i pri pokretanju, po povratku aplikacije i posle svakog osvežavanja. Stavka ostaje u redu i vidi se kao „čeka slanje“ dok je server ne prihvati ili odbije. Serverski zapis ključa zadrži najmanje 7 dana. |
 | `401` ili istek prijave | Pauziraj red, očisti podatke te prijave i traži ponovno prijavljivanje. Sačuvaj red i nastavi samo pod istim nalogom. |
 | Trajno odbijanje, uključujući `409 ticket-already-used` ili `422 idempotency-key-reused` | Prekini automatsko slanje te stavke. Sačuvaj razlog, obnovi prikaz iz potvrđene kopije i osveži je kada je server dostupan. |
 
@@ -252,4 +252,36 @@ dart format lib/src/scanner.g.dart
 flutter test
 ```
 
-Mobilni pregled i detalj iz Drift-a, red čekanja i redarsku rutu razvija Dimitrije na mobilnoj grani. Pri spajanju u `AppDependencies.server` redarskom toku proslediti `HttpAdmissionGateway(api)`, istu instancu `HttpSessionRepository(api)` kao za prijavu i `const PlatformTicketScanner()`.
+### Ulaz na telefonu
+
+Redar se prijavljuje u mobilnoj aplikaciji i dobija ekran „Ulaz“: spisak događaja, pa spisak karata izabranog događaja (pregled) i jednu kartu (detalj). Ekrani čitaju samo iz Drift baze na telefonu, kroz Stream. Osvežavanje i odgovor servera samo upisuju u bazu, a ekran se sam ponovo nacrta. Na vrhu svakog redarskog ekrana stoji stanje veze (ishod poslednjeg osvežavanja), vreme poslednjeg uspešnog osvežavanja i broj ulaza koji čekaju slanje.
+
+| Deo | Gde |
+| --- | --- |
+| Pravilo „sme li ulaz po preuzetom spisku“ | `admitFromRoster` u `packages/domain` |
+| Port lokalne baze i reda | `AdmissionFeed` u `packages/use_cases`, uz `RecordAdmission`, `ScanTicket` i ostale slučajeve korišćenja |
+| Bloc-ovi | `AdmissionEventsBloc`, `AdmissionBloc` i `AdmissionQueueBloc` u `packages/blocs` |
+| Drift šema | `apps/mobile/lib/data/local/local_database.dart` (nalog, događaji, spisak, karte i red) |
+| Adapter porta | `LocalFirstAdmission` u `apps/mobile/lib/data`: keš, red, slanje i ponavljanje |
+| Prijava bez mreže | `LocalFirstSessions`: pamti nalog i serverov rok prijave |
+
+- **Sken.** Ulaz se prvo proverava po spisku na telefonu i odmah upisuje kao iskorišćen, zajedno sa stavkom u redu (ključ i `scanId` nastaju tada). Ista karta drugi put na istom telefonu dobija „Karta je već iskorišćena.“ bez mreže. Bez skenera (iOS, odbijena kamera) karta se pušta iz detalja, uz potvrdu u dijalogu.
+- **Pokretanje bez mreže.** Ako postoji sačuvan token i rok prijave nije prošao, aplikacija se otvara prijavljena, na ekranu „Ulaz“, sa poslednjim spiskom. Istekla prijava se ne obnavlja.
+- **Odbijanje.** Stavka koju server odbije izlazi iz reda, karta dobija serversko stanje, a na svakom redarskom ekranu stoji poruka sa kodom karte i razlogom dok redar ne pritisne „U redu“.
+- **Odjava.** Dijalog kaže koliko ulaza čeka. Posle odjave sa telefona se brišu nalog, događaji i spiskovi; ostaje samo red neposlatih ulaza, vezan za svog redara. Drugi nalog na istom telefonu ga ne vidi i ne šalje; šalje se tek kad se isti redar ponovo prijavi. Istek prijave na serveru briše podatke iste prijave i pauzira red.
+
+Provera bez mreže, uz bazu i server iz odeljka „Baza i server“ i Android emulator:
+
+1. `cd apps/mobile && flutter run`, prijava kao `redar`, pa događaj „Brucošijada 2026“ (`e-1`).
+2. `docker compose stop server`. Traka na vrhu prelazi u „Bez veze“ posle sledećeg osvežavanja (povuci spisak nadole), a vreme poslednjeg osvežavanja ostaje.
+3. Skeniraj Aninu kartu (`T20-t-02`, slika iz odeljka „Provera QR skenera“) ili je otvori i pritisni „Pusti unutra“. Karta je iskorišćena i „čeka slanje“.
+4. Ugasi i ponovo pokreni aplikaciju bez servera: otvara se „Ulaz“ sa istim spiskom i istim redom.
+5. `docker compose start server`, pa povuci spisak nadole ili sačekaj sledeći pokušaj. Red se isprazni, a backoffice prikazuje kartu kao iskorišćenu.
+6. Za sukob: na drugom uređaju `redar2` pusti istu kartu dok je prvi telefon bez veze. Prvi telefon posle povratka veze prikazuje „Server nije prihvatio ulaz T20-t-02. Karta je već iskorišćena.“
+
+Isto ponašanje, bez servera i kamere, proveravaju testovi:
+
+```sh
+cd apps/mobile
+flutter test test/local_first_admission_test.dart test/local_first_sessions_test.dart test/entrance_test.dart
+```
