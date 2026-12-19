@@ -110,9 +110,9 @@ Lozinka za sve naloge je vrednost `DEMO_PASSWORD` iz `.env` (u `.env.example`: `
 | --- | --- | --- |
 | `ana`, `marko` | posetilac | mobilna |
 | `organizator` | organizator | backoffice |
-| `redar` | redar | backoffice |
+| `redar`, `redar2` | redar | mobilna (ulaz) i backoffice |
 
-Backoffice odbija posetioca („Backoffice je za organizatore i redare.“), a mobilna aplikacija osoblje („Aplikacija je za posetioce. Osoblje koristi backoffice.“). Bez prijave se na telefonu vide događaji i slobodna mesta; kupovina i „Moje karte“ traže prijavu.
+Backoffice odbija posetioca („Backoffice je za organizatore i redare.“), a mobilna aplikacija organizatora („Aplikacija je za posetioce i redare. Organizatori koriste backoffice.“). Redar posle prijave na telefonu odmah dobija ekran „Ulaz“. Bez prijave se na telefonu vide događaji i slobodna mesta; kupovina i „Moje karte“ traže prijavu.
 
 ### Provera kao na CI-ju
 
@@ -147,7 +147,7 @@ Testovi servera nad bazom (istovremene kupovine i ulazi, prava, prijava) traže 
 ## Struktura
 
 ```
-apps/mobile          mobilna aplikacija za posetioce (Android, iOS)
+apps/mobile          mobilna aplikacija za posetioce i ulaz za redare (Android, iOS)
 apps/backoffice      backoffice za organizatore i redare (macOS, veb)
 apps/server          server na Relic-u nad PostgreSQL-om, migracije i početni podaci
 packages/domain      model, stanja karte, pravila i izračunavanja; čist Dart
@@ -166,3 +166,122 @@ Zavisnosti idu samo naniže: `apps → blocs → use_cases → domain`, `apps �
 **KT1 — dva klijenta nad istim domenom.** Mobilna aplikacija za posetioca i backoffice za organizatora rade nad istim paketima, sa lažnim podacima u memoriji. Karta prolazi kroz stanja rezervisana → plaćena → iskorišćena, uz otkazanu i isteklu; pravila (najviše 4 karte, otkazivanje do 24 h pre početka, kapacitet, jedan ulaz po karti) su u `packages/domain` i vraćaju tipizovane greške koje aplikacije prevode u poruke.
 
 **KT2 — server i korisnici.** Server na Relic-u nad PostgreSQL-om (Docker Compose, šema iz migracija, početni podaci) je izvor istine za oba klijenta. Pre svakog upisa izvršava iste use case-ove i ista pravila iz `packages/domain`, a pravila koja zavise od drugih korisnika (kapacitet, 4 karte po posetiocu, jedan ulaz po karti) čuva baza zaključavanjem. Prijava sa ulogama (posetilac na telefonu, organizator i redar u backoffice-u) traje koliko server odredi i ostaje posle ponovnog pokretanja. Prava su na jednom mestu (`AccessPolicy`) i proverava ih i server. Rad bez mreže i skeniranje QR koda dolaze u KT3.
+
+## KT3 — rad bez mreže na ulazu
+
+Za offline rad biramo **mobilnu aplikaciju redara**. Na fizičkom ulazu redar nosi telefon i kameru, a veza može da izostane do kraja smene. Više redara može raditi na istom događaju. Pre smene redar preuzima spisak jednog događaja. Tokom prekida vidi pregled i detalj tog spiska, proverava kod i beleži ulaz, uz vidljivo vreme osvežavanja i stanje slanja. Kupovina i „Moje karte“ i dalje traže mrežu, jer o mestu i novcu odlučuje server. Desktop ostaje radno mesto organizatora za upravljanje prodajom i nije uz svaki ulaz.
+
+### Zajednički ugovor
+
+| Poziv | Dogovor između mobilnog klijenta i servera |
+| --- | --- |
+| `GET /api/v1/events` | Postojeća lista za izbor događaja. Redarski izbor uključuje i događaje koji su već počeli. Lokalno se čuva roster jednog izabranog događaja. |
+| `GET /api/v1/events/:id/admission-roster` | `200 AdmissionRosterDto` sadrži događaj i karte u stanju `Paid` ili `Used` za taj događaj. Stavka sadrži samo `id`, `code` i `status`. Sesija redara i dozvola za događaj se proveravaju na serveru. Odsustvo karte u uspešno osveženom spisku znači da više nije dostupna za ulaz. |
+| `POST /api/v1/tickets/:id/admission` | Novi tok šalje `AdmissionScanDto` (polja `eventId`, `scanId` i `scannedAt` u UTC ISO 8601) i `Idempotency-Key`. `200` vraća `AdmissionTicketDto` sa stanjem `Used`. Ponovljen sačuvani odgovor nosi `Idempotent-Replayed: true`. Klijent potom osvežava serverski spisak. Postojeći KT2 poziv bez tela i ključa zadržava svoj `TicketDto` odgovor. |
+| `POST /api/v1/sessions` i `GET /api/v1/sessions/current` | Isti `SessionDto` već ima `user` i serverov `expiresAt`. `SessionDetailsRepository` izlaže oba podatka i proveru prisustva lokalnog tokena. Token ostaje u sigurnom skladištu. Offline obnova koristi već proverenu sesiju istog naloga sa prisutnim tokenom i važećim rokom. |
+
+Red čuva prvi `scanId` i `Idempotency-Key` uz neizmenjen sadržaj. `scanId` označava fizički sken, a ključ ponovni pokušaj HTTP zahteva. Prvi dozvoljeni uslovni upis odlučuje stanje. Ponovljena radnja istog autora za istu kartu i sken vraća postojeći ishod. Nezavisan sken dobija `409 ticket-already-used`. `scannedAt` je vreme opažanja na uređaju za zapis o radnji. `Used.scannedAt` i redosled konačnih upisa određuje server.
+
+`AdmissionGateway` je port u `packages/use_cases`. Lokalni red prosleđuje originalni `owner` kao zaštitu pri slanju. Adapter mora vezati poziv za kredencijal tog naloga, bez preuzimanja tokena drugog naloga posle promene prijave. Server identitet uzima iz kredencijala. Vlasnik reda se ne šalje u telu zahteva.
+
+| Ishod | Šta mobilni tok radi |
+| --- | --- |
+| Prihvaćeno ili ponovljen odgovor | Završi stavku reda, upiši potvrđeno stanje i osveži ga nakon ponovljenog odgovora. |
+| Timeout, server nedostupan, `5xx`, `429` ili `409 idempotency-key-in-use` | Sačuvaj stavku i ponovi slanje sa istim ključem. Mobilni red predviđa čekanje od 5, 10, 20, 40 i najviše 60 s između pokušaja, uz `Retry-After` kada postoji. Probaj i pri pokretanju, po povratku aplikacije i posle svakog osvežavanja. Stavka ostaje u redu i vidi se kao „čeka slanje“ dok je server ne prihvati ili odbije. Serverski zapis ključa zadrži najmanje 7 dana. |
+| `401` ili istek prijave | Pauziraj red, očisti podatke te prijave i traži ponovno prijavljivanje. Sačuvaj red i nastavi samo pod istim nalogom. |
+| Trajno odbijanje, uključujući `409 ticket-already-used` ili `422 idempotency-key-reused` | Prekini automatsko slanje te stavke. Sačuvaj razlog, obnovi prikaz iz potvrđene kopije i osveži je kada je server dostupan. |
+
+### Rad nad lažnim adapterima
+
+Iz korena pokreni `flutter pub get`. Zatim pokreni probni tok iz mobilnog paketa.
+
+```sh
+cd apps/mobile
+flutter test test/kt3_foundation_test.dart
+```
+
+Test prolazi preuzimanje plaćene karte `ULZ-a-1` za događaj `e-1`, prekid veze, prihvaćeni upis sa izgubljenim odgovorom, ponavljanje sa istim ključem, sukob dva redara i istek sesije. Fixture u `apps/mobile/test/kt3/fixture.dart` daje `Kt3Fixture.dependencies` sa portovima `AdmissionGateway`, `SessionDetailsRepository` i `TicketScanner`. Koristi odvojene testne naloge `redar`, `redar2`, `ana` i `marko`. U fixture-u je dovoljna bilo koja neprazna probna lozinka.
+
+### Provera serverskog ulaza
+
+Iz čistog klona pokreni bazu i server po uputstvu iz odeljka „Baza i server“, pa iz korena repozitorijuma:
+
+```sh
+flutter pub get --enforce-lockfile
+(cd apps/server && dart test)
+(cd packages/api_client && dart test -p vm,chrome)
+```
+
+Serverski test iznova priprema posebnu bazu `tim20_test` na lokalnom PostgreSQL-u iz Compose-a. Za svaki prolaz dobija plaćene karte i dva redarska naloga. Testu za Chrome treba Chrome na sistemu ili putanja do izvršnog fajla u `CHROME_EXECUTABLE`.
+
+- Na događaju `e-1` redari `redar` i `redar2` mogu da preuzmu isti spisak. Posetilac i organizator dobijaju `403` na redarskoj ruti. U svežim demo podacima Anina plaćena karta je `t-02`, sa QR sadržajem `T20-t-02`.
+- Za demonstraciju izgubljenog odgovora pokreni `dart test test/server_test.dart -n 'replay, same intent'` iz `apps/server`. Test ponovi već potvrđen zahtev istim ključem i proverava sačuvano telo, zaglavlje i jedini zapis u `admission_scans`. Proverava i drugu nameru, promenu tela ili putanje uz isti ključ, kao i reprodukciju odbijanja.
+- Za dve istovremene odluke pokreni `dart test test/server_test.dart -n 'two concurrent independent scans'`. Prvi dozvoljeni ulaz dobija `200`, drugi `409 ticket-already-used`. Oba redara zatim preuzimaju spisak i vide istog autora i vreme ulaza. Ako su oba redara već fizički propustila posetioce bez mreže, drugi redar prijavljuje dupli pokušaj organizatoru.
+- PostgreSQL zaključava ključ za tog redara i red karte. Upisuje `Used`, identitet fizičkog skena i odgovor na zahtev u jednoj transakciji. Prekid pre potvrde poništava sve upise. Posle potvrde ponovljeni zahtev može da pročita sačuvan odgovor čak i posle restarta servera. Odgovori stariji od sedam dana brišu se pri narednom prijemu. Identitet prihvaćenog skena ostaje uz kartu.
+- `HttpAdmissionGateway(api)` i `HttpSessionRepository(api)` dele jedan `ApiClient` sa sigurnim skladištem tokena. Za svako čitanje i slanje uzima jedan token, proverava njegov nalog na serveru i taj token koristi do kraja zahteva. Red koji pripada drugom korisniku ostaje kod svog vlasnika. Adapter vraća `AdmissionRetryLater` za HTTP 408, 429, 5xx i zauzet ključ, a nedostupnost i istek prijave prijavljuje kroz `RepositoryException`.
+
+### Provera QR skenera
+
+Skeniranje može da se isproba pre spajanja redarskog ekrana. Iz korena repozitorijuma pokreni sledeće komande uz priključen Android telefon ili pokrenut emulator sa kamerom:
+
+```sh
+cd apps/mobile
+flutter run -t ../../plugins/ticket_scanner/example/scan_ticket.dart
+```
+
+Za ponovljiv demo na emulatoru u paketu je slika sa stvarnim QR sadržajem Anine demo karte. Iz korena repozitorijuma pokreni ugašeni AVD sa tom slikom kao zadnjom kamerom. Na ovom Macu je napravljen `tim20_kt3` (Pixel 6, Android 15). Na drugoj mašini ime uređaja daje `emulator -list-avds`.
+
+```sh
+"${ANDROID_HOME:-$HOME/Library/Android/sdk}/emulator/emulator" -avd tim20_kt3 \
+  -no-snapshot -camera-back "imagefile:$PWD/plugins/ticket_scanner/example/t20-t-02.jpg"
+```
+
+Otvori „Skeniraj kartu“ i usmeri kameru na QR sa sadržajem `T20-t-02`. Ekran ispisuje očitani kod i radi i kada je server ugašen. Odbij dozvolu za kameru pri prvom pokušaju da vidiš uputstvo za podešavanja. Dugme „Odustani“ vraća korisnika na prethodni ekran. Na platformi bez implementacije dobija poruku „Kamera za skeniranje nije dostupna na ovom uređaju.“ Za proveru te poruke u Chrome-u pokreni isti probni ekran iz veb hosta:
+
+```sh
+cd apps/backoffice
+flutter run -d chrome -t ../../plugins/ticket_scanner/example/scan_ticket.dart
+```
+
+`TicketScanner` je port iz `packages/use_cases`. Adapter `PlatformTicketScanner` poziva Pigeon ugovor iz `plugins/ticket_scanner/pigeons/scanner.dart`. Kotlin otvara kameru kroz CameraX, čita osvetljenost kadra i dekodira QR pomoću ZXing Core. Odlučivanje o ulazu ostaje u toku za rad sa kartama. Za izmenu ugovora i proveru mapiranja iz korena pokreni:
+
+```sh
+cd plugins/ticket_scanner
+dart run pigeon --input pigeons/scanner.dart
+dart format lib/src/scanner.g.dart
+flutter test
+```
+
+### Ulaz na telefonu
+
+Redar se prijavljuje u mobilnoj aplikaciji i dobija ekran „Ulaz“: spisak događaja, pa spisak karata izabranog događaja (pregled) i jednu kartu (detalj). Ekrani čitaju samo iz Drift baze na telefonu, kroz Stream. Osvežavanje i odgovor servera samo upisuju u bazu, a ekran se sam ponovo nacrta. Na vrhu svakog redarskog ekrana stoji stanje veze (ishod poslednjeg osvežavanja), vreme poslednjeg uspešnog osvežavanja i broj ulaza koji čekaju slanje.
+
+| Deo | Gde |
+| --- | --- |
+| Pravilo „sme li ulaz po preuzetom spisku“ | `admitFromRoster` u `packages/domain` |
+| Port lokalne baze i reda | `AdmissionFeed` u `packages/use_cases`, uz `RecordAdmission`, `ScanTicket` i ostale slučajeve korišćenja |
+| Bloc-ovi | `AdmissionEventsBloc`, `AdmissionBloc` i `AdmissionQueueBloc` u `packages/blocs` |
+| Drift šema | `apps/mobile/lib/data/local/local_database.dart` (nalog, događaji, spisak, karte i red) |
+| Adapter porta | `LocalFirstAdmission` u `apps/mobile/lib/data`: keš, red, slanje i ponavljanje |
+| Prijava bez mreže | `LocalFirstSessions`: pamti nalog i serverov rok prijave |
+
+- **Sken.** Ulaz se prvo proverava po spisku na telefonu i odmah upisuje kao iskorišćen, zajedno sa stavkom u redu (ključ i `scanId` nastaju tada). Ista karta drugi put na istom telefonu dobija „Karta je već iskorišćena.“ bez mreže. Bez skenera (iOS, odbijena kamera) karta se pušta iz detalja, uz potvrdu u dijalogu.
+- **Pokretanje bez mreže.** Ako postoji sačuvan token i rok prijave nije prošao, aplikacija se otvara prijavljena, na ekranu „Ulaz“, sa poslednjim spiskom. Istekla prijava se ne obnavlja.
+- **Odbijanje.** Stavka koju server odbije izlazi iz reda, karta dobija serversko stanje, a na svakom redarskom ekranu stoji poruka sa kodom karte i razlogom dok redar ne pritisne „U redu“.
+- **Odjava.** Dijalog kaže koliko ulaza čeka. Posle odjave sa telefona se brišu nalog, događaji i spiskovi; ostaje samo red neposlatih ulaza, vezan za svog redara. Drugi nalog na istom telefonu ga ne vidi i ne šalje; šalje se tek kad se isti redar ponovo prijavi. Istek prijave na serveru briše podatke iste prijave i pauzira red.
+
+Provera bez mreže, uz bazu i server iz odeljka „Baza i server“ i Android emulator:
+
+1. `cd apps/mobile && flutter run`, prijava kao `redar`, pa događaj „Brucošijada 2026“ (`e-1`).
+2. `docker compose stop server`. Traka na vrhu prelazi u „Bez veze“ posle sledećeg osvežavanja (povuci spisak nadole), a vreme poslednjeg osvežavanja ostaje.
+3. Skeniraj Aninu kartu (`T20-t-02`, slika iz odeljka „Provera QR skenera“) ili je otvori i pritisni „Pusti unutra“. Karta je iskorišćena i „čeka slanje“.
+4. Ugasi i ponovo pokreni aplikaciju bez servera: otvara se „Ulaz“ sa istim spiskom i istim redom.
+5. `docker compose start server`, pa povuci spisak nadole ili sačekaj sledeći pokušaj. Red se isprazni, a backoffice prikazuje kartu kao iskorišćenu.
+6. Za sukob: na drugom uređaju `redar2` pusti istu kartu dok je prvi telefon bez veze. Prvi telefon posle povratka veze prikazuje „Server nije prihvatio ulaz T20-t-02. Karta je već iskorišćena.“
+
+Isto ponašanje, bez servera i kamere, proveravaju testovi:
+
+```sh
+cd apps/mobile
+flutter test test/local_first_admission_test.dart test/local_first_sessions_test.dart test/entrance_test.dart
+```

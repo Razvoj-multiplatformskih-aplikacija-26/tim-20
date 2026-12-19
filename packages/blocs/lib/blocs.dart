@@ -1,3 +1,6 @@
+export 'src/admission/admission_bloc.dart';
+export 'src/admission_events/admission_events_bloc.dart';
+export 'src/admission_queue/admission_queue_bloc.dart';
 export 'src/console_bloc_observer.dart';
 export 'src/event_tickets/event_tickets_bloc.dart';
 export 'src/events/events_bloc.dart';

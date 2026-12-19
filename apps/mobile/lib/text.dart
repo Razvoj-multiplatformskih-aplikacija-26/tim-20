@@ -11,6 +11,8 @@ String _plural(int count, String one, String few, String many) {
 
 String ticketsLabel(int count) => '$count ${_plural(count, 'karta', 'karte', 'karata')}';
 
+String admissionsLabel(int count) => '$count ${_plural(count, 'ulaz', 'ulaza', 'ulaza')}';
+
 String seatsLabel(int count) => '$count ${_plural(count, 'mesto', 'mesta', 'mesta')}';
 
 String remainingLabel(int remaining) => remaining == 0 ? 'Rasprodato' : 'Još ${seatsLabel(remaining)}';

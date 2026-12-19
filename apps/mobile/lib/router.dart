@@ -6,6 +6,10 @@ import 'package:go_router/go_router.dart';
 import 'package:ui/ui.dart';
 
 import 'dependencies.dart';
+import 'screens/entrance/admission_ticket_screen.dart';
+import 'screens/entrance/entrance_events_screen.dart';
+import 'screens/entrance/entrance_shell.dart';
+import 'screens/entrance/roster_screen.dart';
 import 'screens/event_detail_screen.dart';
 import 'screens/events_screen.dart';
 import 'screens/home_shell.dart';
@@ -22,6 +26,30 @@ GoRouter createRouter({String initialLocation = '/'}) {
     initialLocation: initialLocation,
     routes: [
       GoRoute(path: '/prijava', builder: (context, state) => const SignInScreen()),
+      ShellRoute(
+        builder: (context, state, child) => EntranceShell(child: child),
+        routes: [
+          GoRoute(
+            path: '/ulaz',
+            builder: (context, state) => const EntranceEventsScreen(),
+            routes: [
+              GoRoute(
+                path: ':eventId',
+                builder: (context, state) => RosterScreen(id: EventId(state.pathParameters['eventId']!)),
+                routes: [
+                  GoRoute(
+                    path: ':ticketId',
+                    builder: (context, state) => AdmissionTicketScreen(
+                      eventId: EventId(state.pathParameters['eventId']!),
+                      id: TicketId(state.pathParameters['ticketId']!),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, shell) => HomeShell(shell: shell),
         branches: [

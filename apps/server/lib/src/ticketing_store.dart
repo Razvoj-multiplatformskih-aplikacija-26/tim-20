@@ -109,8 +109,8 @@ final class TicketingStore {
 
   Future<List<Ticket>> ticketsOf(UserId holder) => _tickets('holder_id = @holder', {'holder': holder.value});
 
-  Future<Ticket?> ticket(TicketId id) async {
-    final found = await _tickets('id = @id', {'id': id.value});
+  Future<Ticket?> ticket(TicketId id, {bool lock = false}) async {
+    final found = await _tickets('id = @id', {'id': id.value}, lock: lock);
     return found.isEmpty ? null : found.single;
   }
 
@@ -139,13 +139,14 @@ final class TicketingStore {
     ];
   }
 
-  Future<List<Ticket>> _tickets(String where, Map<String, Object?> parameters) async {
+  Future<List<Ticket>> _tickets(String where, Map<String, Object?> parameters, {bool lock = false}) async {
     final rows = await _database.execute(
       Sql.named('''
         SELECT id, event_id, holder_id, holder_name, status, expires_at, status_at, status_by, cancel_reason, created_at, code
         FROM tickets
         WHERE $where
         ORDER BY created_at, id
+        ${lock ? 'FOR UPDATE' : ''}
       '''),
       parameters: parameters,
     );

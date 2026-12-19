@@ -17,6 +17,8 @@ abstract final class AccessPolicy {
 
   static bool canUseMobileApp(User user) => user.role == Role.visitor;
 
+  static bool canUseMobileAdmission(User user) => user.role == Role.usher;
+
   static bool canUseBackoffice(User user) => user.role.isStaff;
 
   /// Visitors only see how many seats are left, never the tickets of others.

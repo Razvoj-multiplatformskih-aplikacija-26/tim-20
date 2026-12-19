@@ -50,9 +50,9 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Test the apps and the server without a database
+      - name: Test the apps, plugins and server without a database
         run: |
-          for app in apps/*/; do
+          for app in apps/*/ plugins/*/; do
             echo "::group::${app}"
             if grep -q "sdk: flutter" "${app}pubspec.yaml"; then
               (cd "${app}" && flutter test)

@@ -8,12 +8,13 @@ const _ana = User(id: UserId('u-ana'), name: 'Ana Anić', role: Role.visitor);
 const _marko = User(id: UserId('u-marko'), name: 'Marko Marković', role: Role.visitor);
 const _organizer = User(id: UserId('u-org'), name: 'Jovana Organizator', role: Role.organizer);
 const _usher = User(id: UserId('u-usher'), name: 'Petar Redar', role: Role.usher);
+const _secondUsher = User(id: UserId('u-usher2'), name: 'Mina Redar', role: Role.usher);
 const _jelena = User(id: UserId('u-jelena'), name: 'Jelena Nikolić', role: Role.visitor);
 const _nikola = User(id: UserId('u-nikola'), name: 'Nikola Đorđević', role: Role.visitor);
 const _milica = User(id: UserId('u-milica'), name: 'Milica Stojanović', role: Role.visitor);
 const _stefan = User(id: UserId('u-stefan'), name: 'Stefan Ilić', role: Role.visitor);
 
-const _logins = {'u-ana': 'ana', 'u-marko': 'marko', 'u-org': 'organizator', 'u-usher': 'redar'};
+const _logins = {'u-ana': 'ana', 'u-marko': 'marko', 'u-org': 'organizator', 'u-usher': 'redar', 'u-usher2': 'redar2'};
 
 /// Fills an empty database with demo data whose times are relative to [now], so the demo works on any day.
 Future<void> seedDemoData(Pool<void> database, {required DateTime now, required String? demoPassword}) async {
@@ -24,7 +25,7 @@ Future<void> seedDemoData(Pool<void> database, {required DateTime now, required 
 }
 
 Future<void> _seed(TicketingStore store, {required DateTime now, required String passwordHash}) async {
-  for (final user in [_ana, _marko, _organizer, _usher, _jelena, _nikola, _milica, _stefan]) {
+  for (final user in [_ana, _marko, _organizer, _usher, _secondUsher, _jelena, _nikola, _milica, _stefan]) {
     final login = _logins[user.id.value];
     await store.insertUser(user, login: login, passwordHash: login == null ? null : passwordHash);
   }

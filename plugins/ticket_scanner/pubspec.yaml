@@ -1,0 +1,26 @@
+name: ticket_scanner
+description: Platform adapter for reading ticket codes in the mobile app.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.13.0
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  use_cases:
+    path: ../../packages/use_cases
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: rs.raf.tim20.ticket_scanner
+        pluginClass: TicketScannerPlugin
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  pigeon: ^27.3.0
