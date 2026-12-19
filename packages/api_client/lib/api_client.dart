@@ -2,6 +2,7 @@
 library;
 
 export 'src/api_client.dart';
+export 'src/http_admission_gateway.dart';
 export 'src/http_event_repository.dart';
 export 'src/http_session_repository.dart';
 export 'src/http_ticket_repository.dart';

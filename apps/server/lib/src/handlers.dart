@@ -41,6 +41,25 @@ final class TicketingHandlers {
     return json(200, SeatsDto(remaining: remaining).toJson());
   }
 
+  Future<Response> admissionRoster(Request request) async {
+    final actor = _actor(request);
+    if (!AccessPolicy.canUseMobileAdmission(actor)) return problem(const NotAllowed());
+    final event = await ticketing.findEvent(_eventId(request));
+    if (event == null || !AccessPolicy.canListEvent(actor, event)) return problem(const NotFound());
+    final tickets = await ticketing.ticketsFor(event.id);
+    return json(
+      200,
+      AdmissionRoster(
+        event: event,
+        tickets: [
+          for (final ticket in tickets)
+            if (ticket.status is Paid || ticket.status is Used)
+              AdmissionTicket(id: ticket.id, code: ticket.code, status: ticket.status),
+        ],
+      ).toDto().toJson(),
+    );
+  }
+
   Future<Response> eventTickets(Request request) async {
     final actor = _actor(request);
     if (!AccessPolicy.canViewEventTickets(actor)) return problem(const NotAllowed());
@@ -77,8 +96,35 @@ final class TicketingHandlers {
   Future<Response> paymentConfirmation(Request request) async =>
       respond(await _confirmPayment(id: _ticketId(request), by: _actor(request)));
 
-  Future<Response> admission(Request request) async =>
-      respond(await _admitTicket(id: _ticketId(request), by: _actor(request)));
+  Future<Response> admission(Request request) async {
+    final keys = request.headers[ApiHeaders.idempotencyKey];
+    if (keys == null) {
+      if ((await request.readAsString(maxLength: maxBodyBytes)).isNotEmpty) {
+        return badRequest('Missing Idempotency-Key');
+      }
+      return respond(await _admitTicket(id: _ticketId(request), by: _actor(request)));
+    }
+    final actor = _actor(request);
+    if (!AccessPolicy.canUseMobileAdmission(actor)) return problem(const NotAllowed());
+    final key = keys.singleOrNull;
+    if (key == null || key.trim().isEmpty || key.length > 255) return badRequest('Invalid Idempotency-Key');
+    final body = await readObject(request);
+    final scan = AdmissionScanDto.fromJson(body).toDomain(_ticketId(request));
+    if (body.length != 3 || scan.scanId.trim().isEmpty || scan.scanId.length > 255 || scan.eventId.value.isEmpty) {
+      return badRequest('Invalid scan');
+    }
+    final answer = await ticketing.admissions.submit(scan, actor: actor, key: key, clock: clock);
+    return Response(
+      answer.status,
+      body: Body.fromString(
+        answer.body,
+        mimeType: answer.status == 200 ? MimeType.json : MimeType.parse(ProblemDto.mediaType),
+      ),
+      headers: Headers.build((headers) {
+        if (answer.replayed) headers[ApiHeaders.idempotentReplayed] = ['true'];
+      }),
+    );
+  }
 
   Future<Response> cancellation(Request request) async {
     final body = CancellationDto.fromJson(await readObject(request));

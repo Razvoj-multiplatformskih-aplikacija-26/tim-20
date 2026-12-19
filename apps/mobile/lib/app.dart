@@ -41,7 +41,9 @@ class _MobileAppState extends State<MobileApp> {
             create: (_) => SessionBloc(
               restoreSession: dependencies.restoreSession,
               logOut: dependencies.logOut,
-              admits: AccessPolicy.canUseMobileApp,
+              admits: (user) =>
+                  AccessPolicy.canUseMobileApp(user) ||
+                  (dependencies.entrance != null && AccessPolicy.canUseMobileAdmission(user)),
               expirations: dependencies.sessionExpirations,
             )..add(const SessionRestoreRequested()),
           ),
@@ -65,6 +67,22 @@ class _MobileAppState extends State<MobileApp> {
                   SessionUnknown() || SignedOut() => null,
                 }),
               ),
+            ),
+            BlocListener<SessionBloc, SessionState>(
+              listenWhen: (previous, current) => previous is! SignedIn && current is SignedIn,
+              listener: (context, session) {
+                if (session case SignedIn(:final user) when AccessPolicy.canUseMobileAdmission(user)) {
+                  Future.microtask(() => _router.go('/ulaz'));
+                }
+              },
+            ),
+            BlocListener<SessionBloc, SessionState>(
+              listenWhen: (previous, current) =>
+                  previous is SignedIn &&
+                  AccessPolicy.canUseMobileAdmission(previous.user) &&
+                  current is SignedOut &&
+                  current.reason == SignOutReason.loggedOut,
+              listener: (context, session) => _router.go('/'),
             ),
             BlocListener<SessionBloc, SessionState>(
               listenWhen: (previous, current) =>

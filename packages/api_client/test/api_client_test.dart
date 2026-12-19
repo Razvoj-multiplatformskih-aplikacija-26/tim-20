@@ -205,6 +205,29 @@ void main() {
       );
     });
 
+    test('an unknown status in a rejected ticket transition becomes serverError', () async {
+      final used = Used(scannedAt: now, scannedBy: organizer.id);
+      final server = MockClient(
+        (request) async => problem(
+          ProblemDto(
+            status: 409,
+            code: ErrorCodes.invalidTransition,
+            title: 'Invalid transition',
+            from: const TicketStatusDto(kind: 'refunded'),
+            to: used.toDto(),
+          ),
+        ),
+      );
+
+      await expectLater(
+        HttpTicketRepository(apiOver(server)).save(
+          ticket('t-1', status: used),
+          from: Paid(paidAt: now),
+        ),
+        throwsA(isA<RepositoryException>().having((e) => e.failure, 'failure', RepositoryFailure.serverError)),
+      );
+    });
+
     test('a limit from the server reaches the client with its max', () async {
       final server = MockClient(
         (request) async => problem(
@@ -258,6 +281,28 @@ void main() {
   group('sessions', () {
     SessionDto sessionOf(User user, {String? token}) =>
         SessionDto(user: user.toDto(), expiresAt: now.add(const Duration(hours: 8)), token: token);
+
+    test('offline session metadata is exposed alongside the legacy user API', () async {
+      final requests = <http.Request>[];
+      final tokens = MemoryTokenStore();
+      final server = MockClient((request) async {
+        requests.add(request);
+        return json(sessionOf(ana, token: request.method == 'POST' ? 'token-of-ana' : null).toJson());
+      });
+      final sessions = HttpSessionRepository(apiOver(server, tokens: tokens));
+
+      expect(await sessions.hasStoredToken(), isFalse);
+      expect(await sessions.currentSession(), isNull);
+      expect(requests, isEmpty);
+      final signedIn = await sessions.logInSession(username: 'ana', password: 'test');
+      expect(signedIn?.user, ana);
+      expect(signedIn?.expiresAt, sessionOf(ana).expiresAt);
+      expect(await sessions.hasStoredToken(), isTrue);
+      expect((await sessions.currentSession())?.expiresAt, signedIn?.expiresAt);
+      expect(await sessions.current(), ana);
+      expect(requests.map((request) => request.method), ['POST', 'GET', 'GET']);
+      expect(requests.last.headers['authorization'], 'Bearer token-of-ana');
+    });
 
     test('401 session-expired announces the expiration and throws sessionExpired', () async {
       final server = MockClient(
